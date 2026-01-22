@@ -165,7 +165,7 @@ pub fn part1(input: &str) -> usize {
 
         let edges = graph.get(&c).expect("All keys should be in here");
         for (next_key, dist, required_keys) in edges {
-            if keys & (1 << (*next_key as u8 - b'a')) > 0 || *next_key == '@' {
+            if *next_key == '@' || keys & (1 << (*next_key as u8 - b'a')) > 0 {
                 continue;
             }
 
@@ -181,10 +181,128 @@ pub fn part1(input: &str) -> usize {
 
     unreachable!("There should be a solution!");
 }
-pub fn solve(input: &str) -> Result<(String, String)> {
-    let part1 = part1(input);
 
-    Ok((part1.to_string(), "".to_string()))
+#[derive(Debug, PartialEq, Eq)]
+struct State2 {
+    robots: [char; 4],
+    steps: usize,
+    keys: u32,
 }
 
-day_test!(day00_test, 0, example = ("", ""), input = ("", ""));
+impl Ord for State2 {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .steps
+            .cmp(&self.steps)
+            .then_with(|| self.robots.cmp(&other.robots))
+            .then_with(|| self.keys.cmp(&other.keys))
+    }
+}
+
+impl PartialOrd for State2 {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn part2(input: &str) -> usize {
+    let (sx, sy) = start_pos(input);
+    let mut input: Vec<Vec<char>> = input.lines().map(|l| l.chars().collect()).collect();
+
+    input[sy][sx] = '#';
+    input[sy - 1][sx] = '#';
+    input[sy + 1][sx] = '#';
+    input[sy][sx - 1] = '#';
+    input[sy][sx + 1] = '#';
+
+    input[sy - 1][sx - 1] = '@';
+    input[sy - 1][sx + 1] = '!';
+    input[sy + 1][sx - 1] = '$';
+    input[sy + 1][sx + 1] = '%';
+
+    let input: String = input
+        .into_iter()
+        .map(|row| row.into_iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut all_keys = find_keys(&input);
+    all_keys.push(Key {
+        x: sx - 1,
+        y: sy - 1,
+        c: '@',
+    });
+
+    all_keys.push(Key {
+        x: sx + 1,
+        y: sy - 1,
+        c: '!',
+    });
+
+    all_keys.push(Key {
+        x: sx - 1,
+        y: sy + 1,
+        c: '$',
+    });
+
+    all_keys.push(Key {
+        x: sx + 1,
+        y: sy + 1,
+        c: '%',
+    });
+
+    let graph = construct_graph(&input, &all_keys);
+
+    let mut queue: BinaryHeap<State2> = BinaryHeap::from([State2 {
+        robots: ['@', '!', '$', '%'],
+        steps: 0,
+        keys: 0,
+    }]);
+    let mut visited = HashSet::new();
+
+    while let Some(State2 {
+        robots,
+        steps,
+        keys,
+    }) = queue.pop()
+    {
+        if !visited.insert((robots, keys)) {
+            continue;
+        }
+
+        if keys.count_ones() as usize == all_keys.len() - 4 {
+            return steps;
+        }
+
+        for (i, robot) in robots.iter().enumerate() {
+            let edges = graph.get(&robot).expect("All keys should be in here");
+            for (next_key, dist, required_keys) in edges {
+                if matches!(next_key, '@' | '!' | '$' | '%')
+                    || keys & (1 << (*next_key as u8 - b'a')) > 0
+                {
+                    continue;
+                }
+
+                if (required_keys.0 & keys) == required_keys.0 {
+                    let mut new_robots = robots.clone();
+                    new_robots[i] = *next_key;
+                    queue.push(State2 {
+                        robots: new_robots,
+                        steps: steps + dist,
+                        keys: keys | 1 << (*next_key as u8 - b'a'),
+                    });
+                }
+            }
+        }
+    }
+
+    unreachable!("There should be a solution!");
+}
+
+pub fn solve(input: &str) -> Result<(String, String)> {
+    let part1 = part1(input);
+    let part2 = part2(input);
+    Ok((part1.to_string(), part2.to_string()))
+}
+
+day_test!(day18_test, 18, input = ("4248", "1878"));
