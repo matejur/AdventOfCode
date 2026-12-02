@@ -57,24 +57,33 @@ pub fn build(b: *std.Build) !void {
         .imports = imports.items,
     });
 
-    const exe = b.addExecutable(.{
-        .name = "aoc2026",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "solutions", .module = solutions_module },
-            },
-        }),
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "solutions", .module = solutions_module },
+        },
     });
 
+    const exe = b.addExecutable(.{
+        .name = "aoc2026",
+        .root_module = exe_mod,
+    });
     b.installArtifact(exe);
 
     const run_step = b.step("run", "Run the app");
 
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);
+
+    const exe_check = b.addExecutable(.{
+        .name = "aoc2026",
+        .root_module = exe_mod,
+    });
+
+    const check = b.step("check", "Check if aoc2026 compiles");
+    check.dependOn(&exe_check.step);
 
     // By making the run step depend on the default step, it will be run from the
     // installation directory rather than directly from within the cache directory.

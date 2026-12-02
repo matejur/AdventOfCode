@@ -116,7 +116,12 @@ fn run_solution(solution: anytype, ctx: *Context) !void {
     const input = try load_input(solution.day, ctx);
     const trimmed = std.mem.trim(u8, input, " \r\t\n");
 
+    const start = std.Io.Clock.Timestamp.now(ctx.io, .awake);
     std.debug.print("---------- Day {d} ----------\n", .{solution.day});
     std.debug.print("Part 1: {}\n", .{try solution.part1(trimmed, ctx.alloc)});
     std.debug.print("Part 2: {}\n", .{try solution.part2(trimmed, ctx.alloc)});
+
+    const end = std.Io.Clock.Timestamp.now(ctx.io, .awake);
+    const elapsed = start.durationTo(end);
+    std.debug.print("Time: {f}\n", .{elapsed.raw});
 }
