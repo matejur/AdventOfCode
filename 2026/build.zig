@@ -1,5 +1,11 @@
 const std = @import("std");
 
+const DayFile = struct {
+    index: u8,
+    stem: []const u8,
+    filename: []const u8,
+};
+
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -15,10 +21,10 @@ pub fn build(b: *std.Build) !void {
     var walker = try dir.walk(b.allocator);
     defer walker.deinit();
 
-    var source: std.ArrayList(u8) = .empty;
-    try source.appendSlice(b.allocator, "pub const solutions = .{\n");
-
+    var days = std.ArrayList(DayFile).empty;
     var imports = std.ArrayList(std.Build.Module.Import).empty;
+
+    const test_step = b.step("test", "Run tests");
 
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
@@ -29,6 +35,12 @@ pub fn build(b: *std.Build) !void {
 
         const stem = filename[0 .. filename.len - 4];
         const index = std.fmt.parseInt(u8, stem[3..], 10) catch continue;
+
+        try days.append(b.allocator, .{
+            .filename = try b.allocator.dupe(u8, filename),
+            .stem = try b.allocator.dupe(u8, stem),
+            .index = index,
+        });
 
         const module = b.createModule(.{
             .root_source_file = b.path(b.fmt("src/days/{s}", .{filename})),
@@ -41,11 +53,30 @@ pub fn build(b: *std.Build) !void {
             .module = module,
         });
 
+        const tests = b.addTest(.{
+            .root_module = module,
+        });
+
+        const run_tests = b.addRunArtifact(tests);
+        test_step.dependOn(&run_tests.step);
+    }
+
+    std.mem.sort(DayFile, days.items, {}, struct {
+        fn lessThan(_: void, x: DayFile, y: DayFile) bool {
+            return x.index < y.index;
+        }
+    }.lessThan);
+
+    var source: std.ArrayList(u8) = .empty;
+    try source.appendSlice(b.allocator, "pub const solutions = .{\n");
+
+    for (days.items) |day| {
         try source.appendSlice(b.allocator, b.fmt(
             "    .{{ .day = {d}, .part1 = @import(\"{s}\").part1, .part2 = @import(\"{s}\").part2 }},\n",
-            .{ index, stem, stem },
+            .{ day.index, day.stem, day.stem },
         ));
     }
+
     try source.appendSlice(b.allocator, "};\n");
 
     const days_file = b.addWriteFile("solutions.zig", source.items);
@@ -77,6 +108,9 @@ pub fn build(b: *std.Build) !void {
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);
 
+    run_cmd.step.dependOn(b.getInstallStep());
+    run_cmd.addPassthruArgs();
+
     const exe_check = b.addExecutable(.{
         .name = "aoc2026",
         .root_module = exe_mod,
@@ -84,28 +118,4 @@ pub fn build(b: *std.Build) !void {
 
     const check = b.step("check", "Check if aoc2026 compiles");
     check.dependOn(&exe_check.step);
-
-    // By making the run step depend on the default step, it will be run from the
-    // installation directory rather than directly from within the cache directory.
-    run_cmd.step.dependOn(b.getInstallStep());
-
-    // This allows the user to pass arguments to the application in the build
-    // command itself, like this: `zig build run -- arg1 arg2 etc`
-    run_cmd.addPassthruArgs();
-
-    // Creates an executable that will run `test` blocks from the executable's
-    // root module. Note that test executables only test one module at a time,
-    // hence why we have to create two separate ones.
-    const exe_tests = b.addTest(.{
-        .root_module = exe.root_module,
-    });
-
-    // A run step that will run the second test executable.
-    const run_exe_tests = b.addRunArtifact(exe_tests);
-
-    // A top level step for running all tests. dependOn can be called multiple
-    // times and since the two run steps do not depend on one another, this will
-    // make the two of them run in parallel.
-    const test_step = b.step("test", "Run tests");
-    test_step.dependOn(&run_exe_tests.step);
 }
