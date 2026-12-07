@@ -1,4 +1,5 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
 const Color = enum(i8) {
     red,
@@ -42,17 +43,17 @@ fn distance(colors: []Color) usize {
     return total_distance;
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var colors = std.ArrayList(Color).empty;
     defer colors.deinit(alloc);
     for (input) |char| {
         try colors.append(alloc, Color.from_char(char));
     }
 
-    return distance(colors.items);
+    return .{ .number = distance(colors.items) };
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var colors = std.ArrayList(Color).empty;
     defer colors.deinit(alloc);
     for (input) |char| {
@@ -61,17 +62,17 @@ pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
 
     std.mem.sortUnstable(Color, colors.items, {}, Color.compare);
 
-    return distance(colors.items);
+    return .{ .number = distance(colors.items) };
 }
 
 test "example" {
-    try std.testing.expectEqual(16, part1("obbvb", std.testing.allocator));
-    try std.testing.expectEqual(11, part1("roygbv", std.testing.allocator));
-    try std.testing.expectEqual(30, part1("vbgyor", std.testing.allocator));
-    try std.testing.expectEqual(35, part1("vvvvvv", std.testing.allocator));
+    try (try part1("obbvb", std.testing.allocator)).expectNumber(16);
+    try (try part1("roygbv", std.testing.allocator)).expectNumber(11);
+    try (try part1("vbgyor", std.testing.allocator)).expectNumber(30);
+    try (try part1("vvvvvv", std.testing.allocator)).expectNumber(35);
 
-    try std.testing.expectEqual(32, part2("rybryb", std.testing.allocator));
-    try std.testing.expectEqual(33, part2("vrvbvg", std.testing.allocator));
-    try std.testing.expectEqual(55, part2("groovyyoyo", std.testing.allocator));
-    try std.testing.expectEqual(103, part2("roygbvroygbvroygbv", std.testing.allocator));
+    try (try part2("rybryb", std.testing.allocator)).expectNumber(32);
+    try (try part2("vrvbvg", std.testing.allocator)).expectNumber(33);
+    try (try part2("groovyyoyo", std.testing.allocator)).expectNumber(55);
+    try (try part2("roygbvroygbvroygbv", std.testing.allocator)).expectNumber(103);
 }

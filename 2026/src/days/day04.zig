@@ -1,6 +1,7 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
-fn solve(input: []const u8) u64 {
+fn solve(input: []const u8) Answer {
     var lines = std.mem.splitScalar(u8, input, '\n');
 
     var total: u64 = 0;
@@ -29,15 +30,14 @@ fn solve(input: []const u8) u64 {
         }
     }
 
-    return total;
+    return .{ .number = total };
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
-    _ = alloc;
+pub fn part1(input: []const u8, _: std.mem.Allocator) !Answer {
     return solve(input);
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     const barcode = try std.mem.replaceOwned(u8, alloc, input, "\n", "");
     defer alloc.free(barcode);
 
@@ -45,16 +45,16 @@ pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
 }
 
 test "example" {
-    try std.testing.expectEqual(16, try part1(
+    try (try part1(
         \\rgbrgbrgbr
         \\?rv
         \\o??v???y
         \\??bg?v??
         \\??b?????
         \\???
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(16);
 
-    try std.testing.expectEqual(16, try part2(
+    try (try part2(
         \\rro??
         \\?g
         \\?g???
@@ -69,5 +69,5 @@ test "example" {
         \\??
         \\?????
         \\?r??v?r
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(16);
 }

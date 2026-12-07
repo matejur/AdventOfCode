@@ -26,6 +26,12 @@ pub fn build(b: *std.Build) !void {
 
     const test_step = b.step("test", "Run tests");
 
+    const answer = b.createModule(.{
+        .root_source_file = b.path("src/answer.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
 
@@ -46,6 +52,9 @@ pub fn build(b: *std.Build) !void {
             .root_source_file = b.path(b.fmt("src/days/{s}", .{filename})),
             .target = target,
             .optimize = optimize,
+            .imports = &.{
+                .{ .name = "answer", .module = answer },
+            },
         });
 
         try imports.append(b.allocator, .{

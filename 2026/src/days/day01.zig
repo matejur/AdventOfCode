@@ -1,4 +1,5 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
 const Candidate = struct {
     id: u32 = 0,
@@ -50,7 +51,7 @@ fn solve(
     input: []const u8,
     alloc: std.mem.Allocator,
     comptime pick: Pick,
-) !u64 {
+) !Answer {
     var ids: std.ArrayList(u32) = .empty;
     defer ids.deinit(alloc);
 
@@ -89,13 +90,13 @@ fn solve(
         result *= candidate.id;
     }
 
-    return result;
+    return .{ .number = result };
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     return solve(input, alloc, .most_common);
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     return solve(input, alloc, .least_common);
 }

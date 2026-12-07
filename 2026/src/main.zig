@@ -118,8 +118,8 @@ fn run_solution(solution: anytype, ctx: *Context) !void {
 
     const start = std.Io.Clock.Timestamp.now(ctx.io, .awake);
     std.debug.print("---------- Day {d} ----------\n", .{solution.day});
-    std.debug.print("Part 1: {}\n", .{try solution.part1(trimmed, ctx.alloc)});
-    std.debug.print("Part 2: {}\n", .{try solution.part2(trimmed, ctx.alloc)});
+    (try solution.part1(trimmed, ctx.alloc)).print("Part 1");
+    (try solution.part2(trimmed, ctx.alloc)).print("Part 2");
 
     const end = std.Io.Clock.Timestamp.now(ctx.io, .awake);
     const elapsed = start.durationTo(end);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
 const Grid = struct {
     grid: []const u8,
@@ -52,7 +53,7 @@ const Grid = struct {
     }
 };
 
-fn solve(input: []const u8, aligned: bool) u64 {
+fn solve(input: []const u8, aligned: bool) Answer {
     const grid = Grid.new(input);
 
     var total_squares: usize = 0;
@@ -65,37 +66,35 @@ fn solve(input: []const u8, aligned: bool) u64 {
         }
     }
 
-    return total_squares;
+    return .{ .number = total_squares };
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
-    _ = alloc;
+pub fn part1(input: []const u8, _: std.mem.Allocator) !Answer {
     return solve(input, true);
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
-    _ = alloc;
+pub fn part2(input: []const u8, _: std.mem.Allocator) !Answer {
     return solve(input, false);
 }
 
 test "example" {
-    try std.testing.expectEqual(5, try part1(
+    try (try part1(
         \\#.#.#
         \\.....
         \\#.#.#
         \\.....
         \\#.#.#
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(5);
 
-    try std.testing.expectEqual(5, try part2(
+    try (try part2(
         \\#.###
         \\.##.#
         \\##.##
         \\.#.#.
         \\.##.#
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(5);
 
-    try std.testing.expectEqual(6, try part2(
+    try (try part2(
         \\#..#..#
         \\.......
         \\.......
@@ -103,5 +102,5 @@ test "example" {
         \\.......
         \\.......
         \\#..#..#
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(6);
 }

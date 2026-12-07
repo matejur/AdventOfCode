@@ -1,4 +1,5 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
 const Button = union(enum) {
     append: u64,
@@ -97,12 +98,12 @@ fn solve1(buttons: []const Button, screen: u64, depth: u64, seen: *[1000]bool) u
     return res;
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var buttons = try parse_buttons(input, alloc);
     defer buttons.deinit(alloc);
 
     var seen: [1000]bool = @splat(false);
-    return solve1(buttons.items, 0, 0, &seen);
+    return .{ .number = solve1(buttons.items, 0, 0, &seen) };
 }
 
 fn solve2(buttons: []const Button, screen: u64, seen: *[10000]bool) u64 {
@@ -122,22 +123,22 @@ fn solve2(buttons: []const Button, screen: u64, seen: *[10000]bool) u64 {
     return res;
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var buttons = try parse_buttons(input, alloc);
     defer buttons.deinit(alloc);
 
     var seen: [10_000]bool = @splat(false);
-    return solve2(buttons.items, 0, &seen);
+    return .{ .number = solve2(buttons.items, 0, &seen) };
 }
 
 test "example" {
-    try std.testing.expectEqual(4268, try part1(
+    try (try part1(
         "[9] [*9] [/2] [1->9] [oct] [bksp]",
         std.testing.allocator,
-    ));
+    )).expectNumber(4268);
 
-    try std.testing.expectEqual(35332647, try part2(
+    try (try part2(
         "[9] [*9] [/2] [1->9] [oct] [bksp]",
         std.testing.allocator,
-    ));
+    )).expectNumber(35332647);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const Answer = @import("answer").Answer;
 
 const LightID = u16;
 const Adjacent = struct {
@@ -172,14 +173,14 @@ fn construct_grid(
     };
 }
 
-pub fn part1(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     const grid = try construct_grid(input, alloc);
     defer alloc.free(grid.data);
 
-    return grid.data[grid.data.len / 2];
+    return .{ .number = grid.data[grid.data.len / 2] };
 }
 
-pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
+pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     const grid = try construct_grid(input, alloc);
     defer alloc.free(grid.data);
 
@@ -212,13 +213,11 @@ pub fn part2(input: []const u8, alloc: std.mem.Allocator) !u64 {
     const px: usize = @intFromFloat(A * x + B * y + Tx);
     const py: usize = @intFromFloat(C * x + D * y + Ty);
 
-    std.debug.print("{},{}\n", .{ px, py });
-
-    return 0;
+    return .{ .str = try std.fmt.allocPrint(alloc, "{},{}", .{ px, py }) };
 }
 
 test "example" {
-    try std.testing.expectEqual(6, try part1(
+    try (try part1(
         \\7-8
         \\6-9,8
         \\1-4,6
@@ -226,5 +225,5 @@ test "example" {
         \\9-2,4
         \\3-1
         \\8-3
-    , std.testing.allocator));
+    , std.testing.allocator)).expectNumber(6);
 }
