@@ -1,238 +1,217 @@
 const std = @import("std");
 const Answer = @import("answer").Answer;
 
-const Location = []const u8;
-const Vec = struct {
-    x: i32,
-    y: i32,
+fn get_location_ids(input: []const u8, alloc: std.mem.Allocator) !std.StringHashMap(usize) {
+    var lines = std.mem.splitScalar(u8, input, '\n');
+    var locations = std.StringHashMap(usize).init(alloc);
+    errdefer locations.deinit();
 
-    fn from_str(input: []const u8) !Vec {
-        var coords = std.mem.splitScalar(u8, input, ',');
+    while (lines.next()) |line| {
+        var parts = std.mem.splitAny(u8, line, " ,");
 
-        return .{
-            .x = try std.fmt.parseInt(i32, coords.next() orelse return error.BadInput, 10),
-            .y = try std.fmt.parseInt(i32, coords.next() orelse return error.BadInput, 10),
-        };
-    }
-
-    fn add(self: Vec, other: Vec) Vec {
-        return .{
-            .x = self.x + other.x,
-            .y = self.y + other.y,
-        };
-    }
-
-    fn neg(self: Vec) Vec {
-        return .{
-            .x = -self.x,
-            .y = -self.y,
-        };
-    }
-
-    fn between(self: Vec, other: Vec) Vec {
-        return .{
-            .x = @divFloor(self.x + other.x, 2),
-            .y = @divFloor(self.y + other.y, 2),
-        };
-    }
-};
-
-const Operation = union(enum) {
-    location: Vec,
-    offset: struct { vec: Vec, from: Location },
-    between: struct { loc1: Location, loc2: Location },
-    reflect: struct { start: Location, over: Location },
-
-    fn parse(parts: *std.mem.SplitIterator(u8, .scalar)) !Operation {
-        const part = parts.next() orelse return error.BadInput;
-
-        if (std.mem.eql(u8, part, "at")) {
-            return .{ .location = try Vec.from_str(parts.next() orelse return error.BadInput) };
-        } else if (std.mem.eql(u8, part, "between")) {
-            const loc1 = parts.next() orelse return error.BadInput;
-            _ = parts.next(); // and
-            const loc2 = parts.next() orelse return error.BadInput;
-
-            return .{ .between = .{ .loc1 = loc1, .loc2 = loc2 } };
-        } else {
-            const vec = try Vec.from_str(part);
-            _ = parts.next(); // from
-            const loc = parts.next() orelse return error.BadInput;
-
-            return .{
-                .offset = .{
-                    .vec = vec,
-                    .from = loc,
-                },
-            };
-        }
-
-        return error.BadInput;
-    }
-};
-
-const Instructions = struct {
-    data: std.StringHashMap(std.ArrayList(Operation)),
-    alloc: std.mem.Allocator,
-
-    fn add(self: *Instructions, loc: Location, op: Operation) !void {
-        const entry = try self.data.getOrPut(loc);
-
-        if (!entry.found_existing) {
-            entry.value_ptr.* = .empty;
-        }
-
-        try entry.value_ptr.append(self.alloc, op);
-    }
-
-    fn add_expand(self: *Instructions, loc: Location, op: Operation) !void {
-        try self.add(loc, op);
-
-        switch (op) {
-            .location => return,
-            .offset => |offset| {
-                try self.add(
-                    offset.from,
-                    .{
-                        .offset = .{
-                            .from = loc,
-                            .vec = offset.vec.neg(),
-                        },
-                    },
-                );
-            },
-            .between => |locations| {
-                try self.add(
-                    locations.loc1,
-                    .{
-                        .reflect = .{
-                            .start = loc,
-                            .over = locations.loc2,
-                        },
-                    },
-                );
-                try self.add(
-                    locations.loc2,
-                    .{
-                        .reflect = .{
-                            .start = loc,
-                            .over = locations.loc1,
-                        },
-                    },
-                );
-            },
-            .reflect => unreachable,
-        }
-    }
-
-    fn parse_from(input: []const u8, alloc: std.mem.Allocator, complete: bool) !Instructions {
-        var self = Instructions{
-            .data = std.StringHashMap(std.ArrayList(Operation)).init(alloc),
-            .alloc = alloc,
-        };
-        errdefer self.deinit();
-
-        var lines = std.mem.splitScalar(u8, input, '\n');
-        while (lines.next()) |line| {
-            var parts = std.mem.splitScalar(u8, line, ' ');
-
-            const loc = parts.next() orelse return error.BadInput;
-            _ = parts.next(); // is
-
-            const op = try Operation.parse(&parts);
-            if (complete) {
-                try self.add_expand(loc, op);
-            } else {
-                try self.add(loc, op);
+        while (parts.next()) |part| {
+            if (std.ascii.isUpper(part[0])) {
+                _ = try locations.getOrPutValue(part, locations.count());
             }
         }
-
-        return self;
     }
 
-    fn deinit(self: *Instructions) void {
-        var iter = self.data.iterator();
+    return locations;
+}
 
-        while (iter.next()) |entry| {
-            entry.value_ptr.deinit(self.alloc);
+const EPS = 1e-6;
+
+const Matrix = struct {
+    data: []f64,
+    rows: [][]f64,
+    pivot_rows: []?usize,
+    location_ids: *const std.StringHashMap(usize),
+    alloc: std.mem.Allocator,
+
+    fn create(input: []const u8, location_ids: *const std.StringHashMap(usize), alloc: std.mem.Allocator) !Matrix {
+        const num_vars = location_ids.count();
+        const pivot_rows = try alloc.alloc(?usize, num_vars);
+        errdefer alloc.free(pivot_rows);
+        @memset(pivot_rows, null);
+
+        const num_rows = std.mem.count(u8, input, "\n") + 1;
+        const num_cols = num_vars + 2;
+
+        const data = try alloc.alloc(f64, num_rows * num_cols);
+        errdefer alloc.free(data);
+        @memset(data, 0);
+
+        const rows = try alloc.alloc([]f64, num_rows);
+        errdefer alloc.free(rows);
+        for (0..num_rows) |r| rows[r] = data[r * num_cols .. (r + 1) * num_cols];
+
+        var mat = Matrix{
+            .data = data,
+            .rows = rows,
+            .alloc = alloc,
+            .pivot_rows = pivot_rows,
+            .location_ids = location_ids,
+        };
+
+        var lines = std.mem.splitScalar(u8, input, '\n');
+
+        var i: usize = 0;
+        while (lines.next()) |line| : (i += 1) {
+            try mat.fillRow(i, line);
         }
 
-        self.data.deinit();
+        return mat;
     }
 
-    fn get(self: *Instructions, loc: Location) !std.ArrayList(Operation) {
-        return self.data.get(loc) orelse error.MissingInstruction;
+    fn getLocationColumn(
+        self: *const Matrix,
+        name: []const u8,
+    ) !usize {
+        return self.location_ids.get(name) orelse error.MissingLocation;
+    }
+
+    fn fillRow(self: *Matrix, row_idx: usize, line: []const u8) !void {
+        const row = self.rows[row_idx];
+        const xCol = self.location_ids.count();
+        const yCol = xCol + 1;
+
+        var parts = std.mem.splitAny(u8, line, " ,");
+
+        const loc1 = parts.next() orelse return error.BadInput;
+        const loc1_col = try self.getLocationColumn(loc1);
+        _ = parts.next() orelse return error.BadInput; // is
+
+        const instr = parts.next() orelse return error.BadInput;
+        if (std.mem.eql(u8, "at", instr)) {
+            const xStr = parts.next() orelse return error.BadInput;
+            const yStr = parts.next() orelse return error.BadInput;
+
+            const x = try std.fmt.parseFloat(f64, xStr);
+            const y = try std.fmt.parseFloat(f64, yStr);
+
+            row[loc1_col] = 1;
+            row[xCol] = x;
+            row[yCol] = y;
+            return;
+        }
+
+        if (std.mem.eql(u8, "between", instr)) {
+            const loc2 = parts.next() orelse return error.BadInput;
+            const loc2_col = try self.getLocationColumn(loc2);
+            _ = parts.next(); // and
+            const loc3 = parts.next() orelse return error.BadInput;
+            const loc3_col = try self.getLocationColumn(loc3);
+
+            row[loc1_col] = 2;
+            row[loc2_col] = -1;
+            row[loc3_col] = -1;
+            return;
+        }
+
+        const yStr = parts.next() orelse return error.BadInput;
+        _ = parts.next(); // from
+
+        const loc2 = parts.next() orelse return error.BadInput;
+        const loc2_col = try self.getLocationColumn(loc2);
+
+        const x = try std.fmt.parseFloat(f64, instr);
+        const y = try std.fmt.parseFloat(f64, yStr);
+
+        row[loc1_col] = 1;
+        row[loc2_col] = -1;
+        row[xCol] = x;
+        row[yCol] = y;
+    }
+
+    fn rref(self: *Matrix) void {
+        const num_rows = self.rows.len;
+        const num_cols = self.rows[0].len;
+        const num_vars = self.pivot_rows.len;
+
+        var pivot_row: usize = 0;
+        for (0..num_vars) |col| {
+            if (pivot_row >= num_rows) break;
+
+            // Find best pivot.
+            var selected = pivot_row;
+            for (pivot_row..num_rows) |r| {
+                if (@abs(self.rows[r][col]) > @abs(self.rows[selected][col])) {
+                    selected = r;
+                }
+            }
+
+            if (@abs(self.rows[selected][col]) < EPS) continue;
+
+            // Swap rows.
+            const tmp = self.rows[pivot_row];
+            self.rows[pivot_row] = self.rows[selected];
+            self.rows[selected] = tmp;
+
+            const pivot = self.rows[pivot_row][col];
+
+            // Normalize pivot row.
+            for (self.rows[pivot_row]) |*v| {
+                v.* /= pivot;
+            }
+
+            // Eliminate other rows.
+            for (0..num_rows) |r| {
+                if (r == pivot_row) continue;
+
+                const factor = self.rows[r][col];
+                if (@abs(factor) < EPS) continue;
+
+                for (0..num_cols) |c| {
+                    self.rows[r][c] -= factor * self.rows[pivot_row][c];
+                }
+            }
+
+            self.pivot_rows[col] = pivot_row;
+            pivot_row += 1;
+        }
+    }
+
+    fn getCoords(self: *const Matrix, loc: []const u8) ![]const u8 {
+        const col = try self.getLocationColumn(loc);
+        const row_idx = self.pivot_rows[col] orelse return error.NoSolution;
+
+        const row = self.rows[row_idx];
+        const xCol = self.pivot_rows.len;
+        const yCol = xCol + 1;
+
+        return self.alloc.print("{},{}", .{ row[xCol], row[yCol] });
+    }
+
+    fn deinit(self: *Matrix) void {
+        self.alloc.free(self.data);
+        self.alloc.free(self.rows);
+        self.alloc.free(self.pivot_rows);
+        self.* = undefined;
     }
 };
 
-fn find(loc: Location, instructions: *Instructions) !Vec {
-    const ops = try instructions.get(loc);
-
-    const pos = switch (ops.items[0]) {
-        .location => |vec| vec,
-        .between => |locations| blk: {
-            const loc1 = try find(locations.loc1, instructions);
-            const loc2 = try find(locations.loc2, instructions);
-
-            break :blk loc1.between(loc2);
-        },
-        .offset => |offset| blk: {
-            const loc1 = try find(offset.from, instructions);
-
-            break :blk loc1.add(offset.vec);
-        },
-        .reflect => unreachable,
-    };
-
-    return pos;
-}
-
 pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
-    var instructions = try Instructions.parse_from(input, alloc, false);
-    defer instructions.deinit();
+    var locations = try get_location_ids(input, alloc);
+    defer locations.deinit();
 
-    const pos = try find("SHOVEL", &instructions);
+    var mat = try Matrix.create(input, &locations, alloc);
+    defer mat.deinit();
 
-    return .{ .str = try alloc.print("{},{}", .{ pos.x, pos.y }) };
-}
+    mat.rref();
 
-fn get_required(
-    loc: Location,
-    required: *std.StringHashMap(usize),
-    instructions: *Instructions,
-) !void {
-    if (required.contains(loc)) return;
-
-    try required.put(loc, required.count());
-
-    const ops = instructions.get(loc) catch |err| {
-        if (err == error.MissingInstruction) return;
-        return err;
-    };
-
-    for (ops.items) |op| {
-        switch (op) {
-            .between => |locations| {
-                try get_required(locations.loc1, required, instructions);
-                try get_required(locations.loc2, required, instructions);
-            },
-            .location => {},
-            .offset => |offset| {
-                try get_required(offset.from, required, instructions);
-            },
-            .reflect => |locations| {
-                try get_required(locations.start, required, instructions);
-                try get_required(locations.over, required, instructions);
-            },
-        }
-    }
+    return .{ .str = try mat.getCoords("SHOVEL") };
 }
 
 pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
-    _ = input;
-    _ = alloc;
+    var locations = try get_location_ids(input, alloc);
+    defer locations.deinit();
 
-    return .{ .str = "Not implemented!" };
+    var mat = try Matrix.create(input, &locations, alloc);
+    defer mat.deinit();
+
+    mat.rref();
+
+    return .{ .str = try mat.getCoords("X") };
 }
 
 test "example" {
