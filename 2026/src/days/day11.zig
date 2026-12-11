@@ -162,6 +162,12 @@ pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
             if (next[1]) |n| try next_intervals.append(alloc, n);
         }
 
+        if (next_intervals.items.len > 100) {
+            std.mem.swap(std.ArrayList(Interval), &intervals, &next_intervals);
+            next_intervals.clearRetainingCapacity();
+            continue;
+        }
+
         intervals.clearRetainingCapacity();
 
         std.mem.sort(Interval, next_intervals.items, {}, struct {
