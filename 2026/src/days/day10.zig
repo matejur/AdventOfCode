@@ -74,39 +74,61 @@ const Region = struct {
         @memset(heuristics, unvisited);
         errdefer alloc.free(heuristics);
 
+        var queue = std.Deque(SimpleState).empty;
+        defer queue.deinit(alloc);
         for (0..self.num_robots) |i| {
             const sx = @as(i8, @intCast(self.single_width + i * (self.single_width + 1)));
             const sy = @as(i8, @intCast(self.height - 2));
-
-            var queue = std.Deque(SimpleState).empty;
-            defer queue.deinit(alloc);
 
             try queue.pushBack(alloc, .{
                 .pos = .{ .x = sx, .y = sy },
                 .cost = 0,
             });
+        }
 
-            while (queue.popFront()) |state| {
-                const pos = state.pos;
-                const index = self.full_width * @as(usize, @intCast(pos.y)) + @as(usize, @intCast(pos.x));
+        while (queue.popFront()) |state| {
+            const pos = state.pos;
+            const index = self.full_width * @as(usize, @intCast(pos.y)) + @as(usize, @intCast(pos.x));
 
-                if (heuristics[index] != unvisited) continue;
-                heuristics[index] = state.cost;
+            if (heuristics[index] != unvisited) continue;
+            heuristics[index] = state.cost;
 
-                for (directions) |dir| {
-                    const nx = pos.x + dir.x;
-                    const ny = pos.y + dir.y;
-                    if (self.get_tile(nx, ny) != '#') {
-                        try queue.pushBack(alloc, .{
-                            .cost = state.cost + 1,
-                            .pos = .{ .x = nx, .y = ny },
-                        });
-                    }
+            for (directions) |dir| {
+                const nx = pos.x + dir.x;
+                const ny = pos.y + dir.y;
+                if (self.get_tile(nx, ny) != '#') {
+                    try queue.pushBack(alloc, .{
+                        .cost = state.cost + 1,
+                        .pos = .{ .x = nx, .y = ny },
+                    });
                 }
             }
         }
 
         return heuristics;
+    }
+
+    fn next_move_map(self: Region, alloc: std.mem.Allocator) ![][4]usize {
+        var move_map = try alloc.alloc([4]usize, self.grid.len);
+        errdefer alloc.free(move_map);
+
+        for (1..self.height - 1) |y| {
+            for (1..self.full_width - 1) |x| {
+                const idx = y * self.full_width + x;
+
+                for (directions, 0..) |dir, d| {
+                    const nx = @as(i8, @intCast(x)) + dir.x;
+                    const ny = @as(i8, @intCast(y)) + dir.y;
+
+                    move_map[idx][d] = if (get_tile(self, nx, ny) != '#')
+                        @as(usize, @intCast(ny)) * self.full_width + @as(usize, @intCast(nx))
+                    else
+                        idx;
+                }
+            }
+        }
+
+        return move_map;
     }
 
     fn search(
@@ -126,6 +148,9 @@ const Region = struct {
         var seen = std.AutoHashMap([N]Vec, void).init(alloc);
         defer seen.deinit();
 
+        const next_move = try self.next_move_map(alloc);
+        defer alloc.free(next_move);
+
         try queue.push(alloc, .{
             .total_estimated = 0,
             .cost = 0,
@@ -138,39 +163,37 @@ const Region = struct {
             if (seen.contains(state.pos)) continue;
             try seen.put(state.pos, {});
 
-            var all_finished = true;
-
-            for (state.pos) |pos| {
-                if (self.get_tile(pos.x, pos.y) != 'S') {
-                    all_finished = false;
-                    break;
-                }
-            }
-
-            if (all_finished) return cost;
-
-            for (directions) |dir| {
+            for (directions, 0..) |_, dir_idx| {
                 var moved = false;
                 var next: [N]Vec = undefined;
 
                 for (state.pos, 0..) |pos, i| {
-                    const nx = pos.x + dir.x;
-                    const ny = pos.y + dir.y;
+                    const idx = self.full_width * @as(usize, @intCast(pos.y)) + @as(usize, @intCast(pos.x));
 
-                    if (self.get_tile(nx, ny) != '#') {
+                    const next_idx = next_move[idx][dir_idx];
+
+                    if (next_idx != idx) {
                         moved = true;
-                        next[i] = .{ .x = nx, .y = ny };
-                    } else {
-                        next[i] = pos;
                     }
+
+                    next[i] = .{
+                        .x = @intCast(next_idx % self.full_width),
+                        .y = @intCast(next_idx / self.full_width),
+                    };
                 }
 
                 if (!moved) continue;
 
                 var heuristic: u16 = 0;
                 for (next) |pos| {
-                    heuristic = @max(heuristic, heuristic_map[self.full_width * @as(usize, @intCast(pos.y)) + @as(usize, @intCast(pos.x))]);
+                    const idx = self.full_width * @as(usize, @intCast(pos.y)) + @as(usize, @intCast(pos.x));
+
+                    heuristic = @max(heuristic, heuristic_map[idx]);
                 }
+
+                // I think this breaks some A* guarantees, but it works on this problem since all edges are 1
+                if (heuristic == 0) return cost + 1;
+                if (seen.contains(next)) continue;
 
                 try queue.push(alloc, .{
                     .total_estimated = cost + 1 + heuristic,
@@ -249,15 +272,25 @@ pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     return .{ .number = result };
 }
 
+fn work(region_str: []const u8, alloc: std.mem.Allocator, result: *u64) !void {
+    const region = try Region.create(region_str);
+    result.* = try region.num_instructions(alloc, true);
+}
+
 pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var regions = std.mem.splitSequence(u8, input, "\n\n");
 
-    var result: u64 = 1;
-    while (regions.next()) |region_str| {
-        const region = try Region.create(region_str);
-
-        result *= try region.num_instructions(alloc, true);
+    var threads: [10]std.Thread = undefined;
+    var thread_out: [10]u64 = undefined;
+    var i: usize = 0;
+    while (regions.next()) |region_str| : (i += 1) {
+        threads[i] = try std.Thread.spawn(.{}, work, .{ region_str, alloc, &thread_out[i] });
     }
+
+    for (threads[0..i]) |thread| thread.join();
+
+    var result: u64 = 1;
+    for (thread_out[0..i]) |res| result *= res;
 
     return .{ .number = result };
 }
