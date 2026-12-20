@@ -1,43 +1,37 @@
 const std = @import("std");
 const Answer = @import("answer").Answer;
 
-const Dir = struct {
-    const up: u4 = 1 << 0;
-    const right: u4 = 1 << 1;
-    const down: u4 = 1 << 2;
-    const left: u4 = 1 << 3;
+const Dir = enum(u4) {
+    up = 1 << 3,
+    right = 1 << 2,
+    down = 1 << 1,
+    left = 1 << 0,
 
-    const all = [_]u4{
+    const all = [_]Dir{
         Dir.up,
         Dir.right,
         Dir.down,
         Dir.left,
     };
 
-    fn flip(dir: u4) u4 {
-        return ((dir << 2) | (dir >> 2)) & 0b1111;
-    }
-
-    fn offset(dir: u4) struct { i32, i32 } {
-        return switch (dir) {
-            up => .{ 0, -1 },
-            right => .{ 1, 0 },
-            down => .{ 0, 1 },
-            left => .{ -1, 0 },
-            else => unreachable,
-        };
+    fn flip(dir: Dir) Dir {
+        const int = @backingInt(dir);
+        const flipped = ((int << 2) | (int >> 2)) & 0b1111;
+        return @fromBackingInt(flipped);
     }
 };
 
-const Tile = enum {
-    obstruction,
-    damaged,
-    vertical,
-    horizontal,
-    down_right,
-    down_left,
-    up_right,
-    up_left,
+const Conns = u4;
+
+const Tile = enum(u4) {
+    obstruction = 0b0000,
+    damaged = 0b1111,
+    vertical = 0b1010,
+    horizontal = 0b0101,
+    down_right = 0b0110,
+    down_left = 0b0011,
+    up_right = 0b1100,
+    up_left = 0b1001,
 
     fn from_char(char: u8) !Tile {
         return switch (char) {
@@ -50,18 +44,6 @@ const Tile = enum {
             'L' => .up_right,
             'J' => .up_left,
             else => error.UnknownCharacter,
-        };
-    }
-
-    fn matching(connections: u4) Tile {
-        return switch (connections) {
-            Dir.up | Dir.down => .vertical,
-            Dir.left | Dir.right => .horizontal,
-            Dir.down | Dir.right => .down_right,
-            Dir.down | Dir.left => .down_left,
-            Dir.up | Dir.right => .up_right,
-            Dir.up | Dir.left => .up_left,
-            else => unreachable,
         };
     }
 
@@ -83,19 +65,17 @@ const Tile = enum {
         try writer.print("{s}", .{c});
     }
 
-    fn accept_from(self: Tile, dir: u4) bool {
-        const accepted: u4 = switch (self) {
-            .obstruction => 0,
-            .damaged => 0b1111,
-            .vertical => Dir.up | Dir.down,
-            .horizontal => Dir.left | Dir.right,
-            .down_right => Dir.down | Dir.right,
-            .down_left => Dir.down | Dir.left,
-            .up_right => Dir.up | Dir.right,
-            .up_left => Dir.up | Dir.left,
+    fn accept_from(self: Tile, dir: Dir) bool {
+        return switch (self) {
+            .obstruction => false,
+            .damaged => true,
+            .vertical => dir == .up or dir == .down,
+            .horizontal => dir == .left or dir == .right,
+            .down_right => dir == .down or dir == .right,
+            .down_left => dir == .down or dir == .left,
+            .up_right => dir == .up or dir == .right,
+            .up_left => dir == .up or dir == .left,
         };
-
-        return accepted & dir != 0;
     }
 
     fn printing_time(self: Tile) u64 {
@@ -117,6 +97,7 @@ const Mainboard = struct {
     alloc: std.mem.Allocator,
     width: usize,
     height: usize,
+    stride: usize,
 
     fn parse(input: []const u8, alloc: std.mem.Allocator) !Mainboard {
         const width = std.mem.findScalar(u8, input, '\n') orelse return error.BadInput;
@@ -141,59 +122,55 @@ const Mainboard = struct {
             .alloc = alloc,
             .width = width,
             .height = height,
+            .stride = width + 2,
         };
     }
 
-    fn get_tile(self: Mainboard, ix: i32, iy: i32) Tile {
-        const x: usize = @intCast(ix + 1);
-        const y: usize = @intCast(iy + 1);
-
-        return self.board[(self.width + 2) * y + x];
+    fn step(self: Mainboard, idx: usize, dir: Dir) usize {
+        return switch (dir) {
+            .up => idx - self.stride,
+            .down => idx + self.stride,
+            .left => idx - 1,
+            .right => idx + 1,
+        };
     }
 
-    fn put_tile(self: *Mainboard, ix: i32, iy: i32, tile: Tile) void {
-        const x: usize = @intCast(ix + 1);
-        const y: usize = @intCast(iy + 1);
-        self.board[(self.width + 2) * y + x] = tile;
+    fn top_left(self: Mainboard) usize {
+        return self.stride + 1;
+    }
+
+    fn bottom_right(self: Mainboard) usize {
+        return self.stride * (self.height + 2) - self.stride - 1;
     }
 
     fn sweep(self: *Mainboard) bool {
         var changed = false;
-        var y: i32 = 0;
-        while (y < self.height) : (y += 1) {
-            var x: i32 = 0;
-            while (x < self.width) : (x += 1) {
-                if (self.get_tile(x, y) != .damaged) continue;
 
-                var conns: u4 = 0;
-                var nonDamagedConns: u4 = 0;
-                for (Dir.all) |dir| {
-                    const dx, const dy = Dir.offset(dir);
-                    const neigh = self.get_tile(x + dx, y + dy);
+        for (self.top_left()..self.bottom_right()) |idx| {
+            if (self.board[idx] != .damaged) continue;
 
-                    if (neigh.accept_from(Dir.flip(dir))) {
-                        if (neigh != .damaged and neigh != .obstruction) {
-                            nonDamagedConns |= dir;
-                        }
+            var conns: Conns = 0;
+            var nonDamagedConns: Conns = 0;
+            for (Dir.all) |dir| {
+                const neigh = self.board[self.step(idx, dir)];
 
-                        conns |= dir;
+                if (neigh.accept_from(dir.flip())) {
+                    if (neigh != .damaged and neigh != .obstruction) {
+                        nonDamagedConns |= @backingInt(dir);
                     }
-                }
 
-                if (@popCount(nonDamagedConns) == 2) {
-                    self.put_tile(x, y, Tile.matching(nonDamagedConns));
-                    changed = true;
+                    conns |= @backingInt(dir);
                 }
+            }
 
-                if (@popCount(conns) == 2) {
-                    self.put_tile(x, y, Tile.matching(conns));
-                    changed = true;
-                }
+            if (@popCount(nonDamagedConns) == 2) {
+                self.board[idx] = @fromBackingInt(nonDamagedConns);
+                changed = true;
+            }
 
-                if (@popCount(conns) == 1 and @popCount(nonDamagedConns) == 1) {
-                    self.put_tile(x, y, Tile.matching(conns | nonDamagedConns));
-                    changed = true;
-                }
+            if (@popCount(conns) == 2) {
+                self.board[idx] = @fromBackingInt(conns);
+                changed = true;
             }
         }
 
@@ -203,25 +180,25 @@ const Mainboard = struct {
     fn printing_time(self: Mainboard) u64 {
         var time: u64 = 0;
 
-        var y: i32 = 0;
-        while (y < self.height) : (y += 1) {
-            var x: i32 = 0;
-            while (x < self.width) : (x += 1) {
-                time += self.get_tile(x, y).printing_time() * (1 + @as(u64, @intCast(y)) + 1000 * @as(u64, @intCast(x)));
-            }
+        for (self.top_left()..self.bottom_right()) |idx| {
+            const tile = self.board[idx];
+            if (tile == .obstruction) continue;
+
+            const y = @divFloor(idx, self.stride) - 1;
+            const x = @mod(idx, self.stride) - 1;
+            time += self.board[idx].printing_time() * (1 + @as(u64, @intCast(y)) + 1000 * @as(u64, @intCast(x)));
         }
 
         return time;
     }
 
     fn display(self: Mainboard) void {
-        var y: i32 = 0;
-        while (y < self.height) : (y += 1) {
-            var x: i32 = 0;
-            while (x < self.width) : (x += 1) {
-                std.debug.print("{f}", .{self.get_tile(x, y)});
+        for (0..self.board.len) |idx| {
+            std.debug.print("{f}", .{self.board[idx]});
+
+            if (@mod(idx, self.stride) == 0) {
+                std.debug.print("\n", .{});
             }
-            std.debug.print("\n", .{});
         }
         std.debug.print("\n", .{});
     }
