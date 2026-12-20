@@ -78,6 +78,19 @@ const Tile = enum(u4) {
         };
     }
 
+    fn neighbor_dirs(self: Tile) [2]?Dir {
+        return switch (self) {
+            .obstruction => .{ null, null },
+            .damaged => .{ null, null },
+            .vertical => .{ .up, .down },
+            .horizontal => .{ .left, .right },
+            .down_right => .{ .down, .right },
+            .down_left => .{ .down, .left },
+            .up_right => .{ .up, .right },
+            .up_left => .{ .up, .left },
+        };
+    }
+
     fn printing_time(self: Tile) u64 {
         return switch (self) {
             .obstruction => 0,
@@ -92,8 +105,12 @@ const Tile = enum(u4) {
     }
 };
 
+const Color = u16;
+const NOT_COLORED = 0;
+
 const Mainboard = struct {
     board: []Tile,
+    colors: []Color,
     alloc: std.mem.Allocator,
     width: usize,
     height: usize,
@@ -107,6 +124,10 @@ const Mainboard = struct {
         @memset(board, Tile.obstruction);
         errdefer alloc.free(board);
 
+        const colors = try alloc.alloc(Color, (width + 2) * (height + 2));
+        @memset(colors, NOT_COLORED);
+        errdefer alloc.free(colors);
+
         var newlines: usize = 0;
         for (input, 0..) |char, i| {
             if (char == '\n') {
@@ -119,6 +140,7 @@ const Mainboard = struct {
 
         return .{
             .board = board,
+            .colors = colors,
             .alloc = alloc,
             .width = width,
             .height = height,
@@ -177,6 +199,10 @@ const Mainboard = struct {
         return changed;
     }
 
+    fn deduce(self: *Mainboard) void {
+        while (self.sweep()) {}
+    }
+
     fn printing_time(self: Mainboard) u64 {
         var time: u64 = 0;
 
@@ -194,21 +220,54 @@ const Mainboard = struct {
 
     fn display(self: Mainboard) void {
         for (0..self.board.len) |idx| {
-            std.debug.print("{f}", .{self.board[idx]});
+            const color = (self.colors[idx] % 256);
 
-            if (@mod(idx, self.stride) == 0) {
+            std.debug.print("\x1b[38;5;{d}m{f}\x1b[0m", .{
+                color,
+                self.board[idx],
+            });
+
+            if (@mod(idx + 1, self.stride) == 0) {
                 std.debug.print("\n", .{});
             }
         }
         std.debug.print("\n", .{});
     }
 
-    fn deduce(self: *Mainboard) void {
-        while (self.sweep()) {}
+    fn colorise(self: *Mainboard) !void {
+        var queue = std.Deque(usize).empty;
+        defer queue.deinit(self.alloc);
+
+        var current_color: Color = NOT_COLORED + 1;
+        for (self.top_left()..self.bottom_right()) |idx| {
+            const tile = self.board[idx];
+            if (tile == .obstruction or tile == .damaged) continue;
+
+            if (self.colors[idx] != NOT_COLORED) continue;
+
+            try queue.pushBack(self.alloc, idx);
+
+            while (queue.popFront()) |pos| {
+                const curr_tile = self.board[pos];
+                self.colors[pos] = current_color;
+
+                for (curr_tile.neighbor_dirs()) |mdir| {
+                    if (mdir) |dir| {
+                        const neigh = self.step(pos, dir);
+                        if (self.colors[neigh] == NOT_COLORED and self.board[neigh] != .damaged) {
+                            try queue.pushBack(self.alloc, neigh);
+                        }
+                    }
+                }
+            }
+
+            current_color += 1;
+        }
     }
 
     fn deinit(self: *Mainboard) void {
         self.alloc.free(self.board);
+        self.alloc.free(self.colors);
         self.* = undefined;
     }
 };
@@ -223,10 +282,14 @@ pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
 }
 
 pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
-    _ = input;
-    _ = alloc;
+    var board = try Mainboard.parse(input, alloc);
+    defer board.deinit();
 
-    return .{ .str = "Not implemented!" };
+    board.deduce();
+    try board.colorise();
+    board.display();
+
+    return .{ .number = board.printing_time() };
 }
 
 test "example" {
@@ -257,4 +320,32 @@ test "example" {
         \\..||..-.-.
         \\..........
     , std.testing.allocator)).expectNumber(1853455);
+
+    try (try part2(
+        \\...#..
+        \\......
+        \\F...F.
+        \\L..7..
+        \\......
+        \\...#..
+    , std.testing.allocator)).expectNumber(662985);
+
+    try (try part2(
+        \\F-7
+        \\|#|
+        \\L-J
+    , std.testing.allocator)).expectNumber(50104);
+
+    try (try part2(
+        \\..........
+        \\.|.F..|...
+        \\..|....-..
+        \\...L.F-..J
+        \\L...#...-.
+        \\.....-...|
+        \\..7#L..|..
+        \\|.........
+        \\..||..-.-.
+        \\..........
+    , std.testing.allocator)).expectNumber(2663193);
 }
