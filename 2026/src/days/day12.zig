@@ -209,7 +209,7 @@ pub fn part2(input: []const u8, alloc: std.mem.Allocator) !Answer {
     _ = input;
     _ = alloc;
 
-    return .{ .str = "Only day 9 part 2 left" };
+    return .{ .str = "All done :)" };
 }
 
 test "example" {
