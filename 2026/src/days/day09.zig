@@ -224,10 +224,25 @@ const Chains = struct {
     }
 };
 
+const IndexList = struct {
+    buf: []usize,
+    len: usize = 0,
+
+    fn push(self: *IndexList, i: usize) void {
+        self.buf[self.len] = i;
+        self.len += 1;
+    }
+
+    fn items(self: IndexList) []const usize {
+        return self.buf[0..self.len];
+    }
+};
+
 const FillState = struct {
     solution: []Cell,
     found: bool,
     worklist: *Worklist,
+    twoOptions: IndexList,
 };
 
 const Board = struct {
@@ -312,7 +327,7 @@ const Board = struct {
         return true;
     }
 
-    fn deduce(self: *Board, worklist: *Worklist) bool {
+    fn deduce(self: *Board, worklist: *Worklist, twoOptions: ?*IndexList) bool {
         while (worklist.pop()) |i| {
             const cell = self.cells[i];
 
@@ -337,6 +352,10 @@ const Board = struct {
                 return false;
             }
 
+            if (@popCount(next) == 2) {
+                if (twoOptions) |t| t.push(i);
+            }
+
             self.queueNeighbors(worklist, i);
         }
 
@@ -354,10 +373,7 @@ const Board = struct {
         self.chains.?.trail.undo(self.chains.?.links, m.links);
     }
 
-    fn fill(self: *Board, state: *FillState) void {
-        if (!self.deduce(state.worklist)) return;
-
-        // Pick the one with lowest entropy
+    fn fewestOptions(self: Board) ?usize {
         var best: ?usize = null;
         var best_count: usize = 7;
         for (self.cells, 0..) |cell, i| {
@@ -365,10 +381,24 @@ const Board = struct {
             if (c > 1 and c < best_count) {
                 best = i;
                 best_count = c;
+                if (c == 2) break;
             }
         }
+        return best;
+    }
 
-        const i = best orelse {
+    fn pickGuess(self: Board, twos: IndexList) ?usize {
+        for (twos.items()) |i| {
+            if (@popCount(self.cells[i]) == 2) return i;
+        }
+        return self.fewestOptions();
+    }
+
+    fn fill(self: *Board, state: *FillState) void {
+        state.twoOptions.len = 0;
+        if (!self.deduce(state.worklist, &state.twoOptions)) return;
+
+        const i = self.pickGuess(state.twoOptions) orelse {
             @memcpy(state.solution, self.cells);
             state.found = true;
             return;
@@ -410,10 +440,14 @@ const Board = struct {
             if (@popCount(cell) == 1 and !chains.join(self.*, i)) return error.NoSolution;
         }
 
+        const twoOptions = try self.alloc.alloc(usize, self.cells.len);
+        defer self.alloc.free(twoOptions);
+
         var state = FillState{
             .solution = solution,
             .found = false,
             .worklist = &worklist,
+            .twoOptions = .{ .buf = twoOptions },
         };
         self.fill(&state);
 
@@ -444,7 +478,7 @@ pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     defer work.deinit(alloc);
     board.queueAll(&work);
 
-    if (!board.deduce(&work)) return error.NoSolution;
+    if (!board.deduce(&work, null)) return error.NoSolution;
 
     return .{ .number = board.printingTime() };
 }
