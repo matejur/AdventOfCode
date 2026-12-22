@@ -175,8 +175,56 @@ fn Trail(comptime T: type) type {
     };
 }
 
+const Link = struct { partner: usize, len: usize };
+
+const Chains = struct {
+    links: []Link,
+    trail: Trail(Link),
+
+    fn init(alloc: std.mem.Allocator, n: usize) !Chains {
+        const links = try alloc.alloc(Link, n);
+        errdefer alloc.free(links);
+        for (links, 0..) |*l, i| l.* = .{ .partner = i, .len = 0 };
+        return .{
+            .links = links,
+            .trail = try Trail(Link).init(alloc, 5 * n),
+        };
+    }
+
+    fn deinit(self: *Chains, alloc: std.mem.Allocator) void {
+        alloc.free(self.links);
+        self.trail.deinit(alloc);
+    }
+
+    fn write(self: *Chains, i: usize, link: Link) void {
+        self.trail.record(i, self.links[i]);
+        self.links[i] = link;
+    }
+
+    fn join(self: *Chains, board: Board, c: usize) bool {
+        self.write(c, .{ .partner = c, .len = 1 });
+        const trace = traceOf(board.cells[c]).?;
+
+        for (std.enums.values(Dir)) |dir| {
+            if (trace.connections() & dir.bit() == 0) continue;
+            const n = board.step(c, dir);
+            if (self.links[n].len == 0) continue;
+
+            const a = self.links[c].partner;
+            const b = self.links[n].partner;
+            if (b == c) {
+                return self.links[c].len == board.total;
+            }
+            const len = self.links[c].len + self.links[n].len;
+            self.write(a, .{ .partner = b, .len = len });
+            self.write(b, .{ .partner = a, .len = len });
+        }
+
+        return true;
+    }
+};
+
 const FillState = struct {
-    seen: []bool,
     solution: []Cell,
     found: bool,
     worklist: *Worklist,
@@ -191,6 +239,7 @@ const Board = struct {
     total: usize,
 
     trail: ?*Trail(Cell) = null,
+    chains: ?*Chains = null,
 
     fn parse(input: []const u8, alloc: std.mem.Allocator) !Board {
         const width = std.mem.findScalar(u8, input, '\n') orelse return error.NoNewLine;
@@ -252,9 +301,15 @@ const Board = struct {
         }
     }
 
-    fn setCell(self: *Board, i: usize, value: Cell) void {
+    fn setCell(self: *Board, i: usize, value: Cell) bool {
         if (self.trail) |t| t.record(i, self.cells[i]);
         self.cells[i] = value;
+
+        if (@popCount(value) == 1) {
+            if (self.chains) |ch| return ch.join(self.*, i);
+        }
+
+        return true;
     }
 
     fn deduce(self: *Board, worklist: *Worklist) bool {
@@ -277,44 +332,30 @@ const Board = struct {
                 return false;
             }
 
-            self.setCell(i, next);
+            if (!self.setCell(i, next)) {
+                worklist.clear();
+                return false;
+            }
+
             self.queueNeighbors(worklist, i);
         }
 
         return true;
     }
 
-    fn checkLoop(self: Board, seen: []bool) bool {
-        @memset(seen, false);
-        for (self.cells, 0..) |cell, start| {
-            const trace = traceOf(cell) orelse continue;
-            if (seen[start]) continue;
-            seen[start] = true;
+    const Mark = struct { cells: usize, links: usize };
 
-            var out: Dir = @fromBackingInt(@intCast(@ctz(trace.connections()))); // picks the lowest dir
-            var curr = start;
-            var length: usize = 1;
+    fn mark(self: Board) Mark {
+        return .{ .cells = self.trail.?.len, .links = self.chains.?.trail.len };
+    }
 
-            while (true) {
-                const next = self.step(curr, out);
-                if (next == start) {
-                    if (length != self.total) return false; // smaller loop
-                    break;
-                }
-
-                const next_trace = traceOf(self.cells[next]) orelse break;
-                if (seen[next]) break;
-                seen[next] = true;
-                length += 1;
-                out = @fromBackingInt(@intCast(@ctz(next_trace.connections() & ~out.flip().bit())));
-                curr = next;
-            }
-        }
-        return true;
+    fn undo(self: *Board, m: Mark) void {
+        self.trail.?.undo(self.cells, m.cells);
+        self.chains.?.trail.undo(self.chains.?.links, m.links);
     }
 
     fn fill(self: *Board, state: *FillState) void {
-        if (!self.deduce(state.worklist) or !self.checkLoop(state.seen)) return;
+        if (!self.deduce(state.worklist)) return;
 
         // Pick the one with lowest entropy
         var best: ?usize = null;
@@ -338,18 +379,16 @@ const Board = struct {
             const bit = options & (~options +% 1);
             options &= ~bit;
 
-            const mark = self.trail.?.len;
-            self.setCell(i, bit);
-            self.queueNeighbors(state.worklist, i);
-            self.fill(state);
-            self.trail.?.undo(self.cells, mark);
+            const m = self.mark();
+            if (self.setCell(i, bit)) {
+                self.queueNeighbors(state.worklist, i);
+                self.fill(state);
+            }
+            self.undo(m);
         }
     }
 
     fn solve(self: *Board) !void {
-        const seen = try self.alloc.alloc(bool, self.cells.len);
-        defer self.alloc.free(seen);
-
         const solution = try self.alloc.alloc(Cell, self.cells.len);
         defer self.alloc.free(solution);
 
@@ -362,8 +401,16 @@ const Board = struct {
         self.trail = &trail;
         defer self.trail = null;
 
+        var chains = try Chains.init(self.alloc, self.cells.len);
+        defer chains.deinit(self.alloc);
+        self.chains = &chains;
+        defer self.chains = null;
+
+        for (self.cells, 0..) |cell, i| {
+            if (@popCount(cell) == 1 and !chains.join(self.*, i)) return error.NoSolution;
+        }
+
         var state = FillState{
-            .seen = seen,
             .solution = solution,
             .found = false,
             .worklist = &worklist,
