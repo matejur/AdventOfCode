@@ -101,10 +101,54 @@ const cell_info = blk: {
     break :blk .{ .any = any, .all = all };
 };
 
+const Worklist = struct {
+    stack: []usize,
+    queued: []bool,
+    len: usize = 0,
+
+    fn init(alloc: std.mem.Allocator, n: usize) !Worklist {
+        const stack = try alloc.alloc(usize, n);
+        errdefer alloc.free(stack);
+        const queued = try alloc.alloc(bool, n);
+        @memset(queued, false);
+
+        return .{
+            .stack = stack,
+            .queued = queued,
+        };
+    }
+
+    fn deinit(self: *Worklist, alloc: std.mem.Allocator) void {
+        alloc.free(self.stack);
+        alloc.free(self.queued);
+    }
+
+    fn push(self: *Worklist, i: usize) void {
+        if (self.queued[i]) return;
+        self.queued[i] = true;
+        self.stack[self.len] = i;
+        self.len += 1;
+    }
+
+    fn pop(self: *Worklist) ?usize {
+        if (self.len == 0) return null;
+        self.len -= 1;
+        const i = self.stack[self.len];
+        self.queued[i] = false;
+        return i;
+    }
+
+    fn clear(self: *Worklist) void {
+        for (self.stack[0..self.len]) |i| self.queued[i] = false;
+        self.len = 0;
+    }
+};
+
 const FillState = struct {
     seen: []bool,
     solution: []Cell,
     found: bool,
+    worklist: *Worklist,
 };
 
 const Board = struct {
@@ -162,30 +206,41 @@ const Board = struct {
         };
     }
 
-    fn deduce(self: *Board) bool {
-        var changed = true;
-        while (changed) {
-            changed = false;
+    fn queueNeighbors(self: Board, worklist: *Worklist, i: usize) void {
+        for (std.enums.values(Dir)) |dir| {
+            const n = self.step(i, dir);
+            if (self.cells[n] != obstruction) worklist.push(n);
+        }
+    }
 
-            for (self.cells, 0..) |cell, i| {
-                if (cell == obstruction) continue;
+    fn queueAll(self: Board, work: *Worklist) void {
+        for (self.cells, 0..) |cell, i| {
+            if (cell != obstruction) work.push(i);
+        }
+    }
 
-                var next = cell;
-                for (std.enums.values(Dir)) |dir| {
-                    const neigh = self.cells[self.step(i, dir)];
-                    const back = dir.flip().bit();
-                    const with = traces_with[@backingInt(dir)];
+    fn deduce(self: *Board, worklist: *Worklist) bool {
+        while (worklist.pop()) |i| {
+            const cell = self.cells[i];
 
-                    if (cell_info.any[neigh] & back == 0) next &= ~with; // can't connect
-                    if (cell_info.all[neigh] & back != 0) next &= with; // must connect
-                }
+            var next = cell;
+            for (std.enums.values(Dir)) |dir| {
+                const neigh = self.cells[self.step(i, dir)];
+                const back = dir.flip().bit();
+                const with = traces_with[@backingInt(dir)];
 
-                if (next == 0) return false;
-                if (next != cell) {
-                    self.cells[i] = next;
-                    changed = true;
-                }
+                if (cell_info.any[neigh] & back == 0) next &= ~with; // can't connect
+                if (cell_info.all[neigh] & back != 0) next &= with; // must connect
             }
+
+            if (next == cell) continue;
+            if (next == 0) {
+                worklist.clear();
+                return false;
+            }
+
+            self.cells[i] = next;
+            self.queueNeighbors(worklist, i);
         }
 
         return true;
@@ -221,7 +276,7 @@ const Board = struct {
     }
 
     fn fill(self: *Board, state: *FillState) !void {
-        if (!self.deduce() or !self.checkLoop(state.seen)) return;
+        if (!self.deduce(state.worklist) or !self.checkLoop(state.seen)) return;
 
         // Pick the one with lowest entropy
         var best: ?usize = null;
@@ -249,6 +304,7 @@ const Board = struct {
             child.cells = try self.alloc.dupe(Cell, self.cells);
             defer self.alloc.free(child.cells);
             child.cells[i] = bit;
+            child.queueNeighbors(state.worklist, i);
             try child.fill(state);
         }
     }
@@ -260,7 +316,16 @@ const Board = struct {
         const solution = try self.alloc.alloc(Cell, self.cells.len);
         defer self.alloc.free(solution);
 
-        var state = FillState{ .seen = seen, .solution = solution, .found = false };
+        var worklist = try Worklist.init(self.alloc, self.cells.len);
+        defer worklist.deinit(self.alloc);
+        self.queueAll(&worklist);
+
+        var state = FillState{
+            .seen = seen,
+            .solution = solution,
+            .found = false,
+            .worklist = &worklist,
+        };
         try self.fill(&state);
 
         @memcpy(self.cells, state.solution);
@@ -286,7 +351,11 @@ pub fn part1(input: []const u8, alloc: std.mem.Allocator) !Answer {
     var board = try Board.parse(input, alloc);
     defer board.deinit();
 
-    if (!board.deduce()) return error.NoSolution;
+    var work = try Worklist.init(alloc, board.cells.len);
+    defer work.deinit(alloc);
+    board.queueAll(&work);
+
+    if (!board.deduce(&work)) return error.NoSolution;
 
     return .{ .number = board.printingTime() };
 }
