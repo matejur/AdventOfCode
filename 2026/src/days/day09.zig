@@ -144,6 +144,37 @@ const Worklist = struct {
     }
 };
 
+fn Trail(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        const Entry = struct { index: usize, old: T };
+
+        entries: []Entry,
+        len: usize = 0,
+
+        fn init(alloc: std.mem.Allocator, capacity: usize) !Self {
+            return .{ .entries = try alloc.alloc(Entry, capacity) };
+        }
+
+        fn deinit(self: *Self, alloc: std.mem.Allocator) void {
+            alloc.free(self.entries);
+        }
+
+        fn record(self: *Self, index: usize, old: T) void {
+            self.entries[self.len] = .{ .index = index, .old = old };
+            self.len += 1;
+        }
+
+        fn undo(self: *Self, slots: []T, mark: usize) void {
+            while (self.len > mark) {
+                self.len -= 1;
+                const entry = self.entries[self.len];
+                slots[entry.index] = entry.old;
+            }
+        }
+    };
+}
+
 const FillState = struct {
     seen: []bool,
     solution: []Cell,
@@ -158,6 +189,8 @@ const Board = struct {
     height: usize,
     stride: usize,
     total: usize,
+
+    trail: ?*Trail(Cell) = null,
 
     fn parse(input: []const u8, alloc: std.mem.Allocator) !Board {
         const width = std.mem.findScalar(u8, input, '\n') orelse return error.NoNewLine;
@@ -219,6 +252,11 @@ const Board = struct {
         }
     }
 
+    fn setCell(self: *Board, i: usize, value: Cell) void {
+        if (self.trail) |t| t.record(i, self.cells[i]);
+        self.cells[i] = value;
+    }
+
     fn deduce(self: *Board, worklist: *Worklist) bool {
         while (worklist.pop()) |i| {
             const cell = self.cells[i];
@@ -239,7 +277,7 @@ const Board = struct {
                 return false;
             }
 
-            self.cells[i] = next;
+            self.setCell(i, next);
             self.queueNeighbors(worklist, i);
         }
 
@@ -275,7 +313,7 @@ const Board = struct {
         return true;
     }
 
-    fn fill(self: *Board, state: *FillState) !void {
+    fn fill(self: *Board, state: *FillState) void {
         if (!self.deduce(state.worklist) or !self.checkLoop(state.seen)) return;
 
         // Pick the one with lowest entropy
@@ -300,12 +338,11 @@ const Board = struct {
             const bit = options & (~options +% 1);
             options &= ~bit;
 
-            var child = self.*;
-            child.cells = try self.alloc.dupe(Cell, self.cells);
-            defer self.alloc.free(child.cells);
-            child.cells[i] = bit;
-            child.queueNeighbors(state.worklist, i);
-            try child.fill(state);
+            const mark = self.trail.?.len;
+            self.setCell(i, bit);
+            self.queueNeighbors(state.worklist, i);
+            self.fill(state);
+            self.trail.?.undo(self.cells, mark);
         }
     }
 
@@ -320,13 +357,18 @@ const Board = struct {
         defer worklist.deinit(self.alloc);
         self.queueAll(&worklist);
 
+        var trail = try Trail(Cell).init(self.alloc, 5 * self.cells.len);
+        defer trail.deinit(self.alloc);
+        self.trail = &trail;
+        defer self.trail = null;
+
         var state = FillState{
             .seen = seen,
             .solution = solution,
             .found = false,
             .worklist = &worklist,
         };
-        try self.fill(&state);
+        self.fill(&state);
 
         @memcpy(self.cells, state.solution);
     }
